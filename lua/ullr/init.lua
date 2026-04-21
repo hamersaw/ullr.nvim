@@ -1,0 +1,135 @@
+local M = {}
+
+local defaults = {
+  base_ref = 'origin/main',
+  overlay = false,                -- turn on MiniDiff overlay inline highlights on UllrOpen
+  hover_on_cursorhold = true,     -- auto-open hover after `updatetime` ms on a comment line
+  keymaps = {
+    enable = true,
+    prefix = '<leader>r',
+  },
+}
+
+M.config = defaults
+
+local function setup_commands()
+  local cmd = vim.api.nvim_create_user_command
+
+  cmd('UllrOpen', function()
+    require('ullr.diff').open_review(M.config.base_ref, { overlay = M.config.overlay })
+  end, { desc = 'Ullr: start review — mini.diff vs merge-base + quickfix of changed files' })
+
+  cmd('UllrComment', function(opts)
+    -- `range = true` + visual-mode keymap auto-inserts `'<,'>` so opts.range
+    -- is 2 when called from visual. Normal-mode invocations report 0.
+    local l1, l2
+    if opts.range and opts.range > 0 then
+      l1, l2 = opts.line1, opts.line2
+    end
+    require('ullr.ui').prompt('Comment', function(text)
+      require('ullr.comment').add_on_current(text, l1, l2)
+    end)
+  end, { desc = 'Ullr: add comment on current line or selection', range = true })
+
+  cmd('UllrAccept',  function() require('ullr.comment').accept_at_cursor()  end, { desc = 'Ullr: accept comment under cursor' })
+  cmd('UllrDecline', function() require('ullr.comment').decline_at_cursor() end, { desc = 'Ullr: decline comment under cursor' })
+  cmd('UllrDelete',  function() require('ullr.comment').delete_at_cursor()  end, { desc = 'Ullr: delete comment under cursor' })
+
+  cmd('UllrAgents', function(opts)
+    local action = opts.args ~= '' and opts.args or 'review'
+    require('ullr.agents').run(action)
+  end, { nargs = '?', desc = 'Ullr: run ullr skill agents (review|bugs|perf|tests|compliance)' })
+
+  cmd('UllrAgentsFixture', function(opts)
+    if opts.args == '' then
+      vim.notify('[ullr] usage: :UllrAgentsFixture <path-to-markdown>', vim.log.levels.WARN)
+      return
+    end
+    require('ullr.agents').run_from_fixture(opts.args)
+  end, { nargs = 1, complete = 'file', desc = 'Ullr: inject findings from a fixture file (dev)' })
+
+  cmd('UllrExportClip', function()
+    require('ullr.export').to_clipboard()
+  end, { desc = 'Ullr: copy comments to clipboard, formatted for an agent to apply' })
+
+  cmd('UllrExportGH', function()
+    require('ullr.gh').export()
+  end, { desc = 'Ullr: post comments as a PR review on the current branch via gh' })
+
+  cmd('UllrHover', function() require('ullr.comment').hover() end, { desc = 'Ullr: show full comment in a float' })
+  cmd('UllrList',  function() require('ullr.ui').quickfix_all() end, { desc = 'Ullr: list all comments in quickfix' })
+  cmd('UllrReset', function()
+    require('ullr.state').reset()
+    require('ullr.comment').render_all()
+  end, { desc = 'Ullr: clear all comments' })
+
+  cmd('UllrReload', function()
+    -- Dev convenience: drop cached modules so the next require() re-reads from disk.
+    -- State is wiped since it lives inside the old module.
+    for name, _ in pairs(package.loaded) do
+      if name:match('^ullr') then package.loaded[name] = nil end
+    end
+    _G.__ullr_setup_done = nil
+    require('ullr').setup(M.config)
+    vim.notify('[ullr] reloaded')
+  end, { desc = 'Ullr: reload plugin modules (dev)' })
+end
+
+local function setup_keymaps()
+  if not M.config.keymaps.enable then return end
+  local p = M.config.keymaps.prefix
+  local map = function(lhs, rhs, desc)
+    vim.keymap.set('n', p .. lhs, rhs, { silent = true, desc = desc })
+  end
+  map('o', '<cmd>UllrOpen<cr>',    'Ullr: open diff view')
+  map('c', '<cmd>UllrComment<cr>', 'Ullr: add comment')
+  map('a', '<cmd>UllrAccept<cr>',  'Ullr: accept comment')
+  map('d', '<cmd>UllrDecline<cr>', 'Ullr: decline comment')
+  map('D', '<cmd>UllrDelete<cr>',  'Ullr: delete comment')
+  map('g', '<cmd>UllrAgents<cr>',  'Ullr: run agents')
+  map('y', '<cmd>UllrExportClip<cr>', 'Ullr: yank comments to clipboard for an agent to apply')
+  map('G', '<cmd>UllrExportGH<cr>',   'Ullr: post comments as a PR review on GitHub')
+  map('l', '<cmd>UllrList<cr>',    'Ullr: list comments')
+  map('h', '<cmd>UllrHover<cr>',   'Ullr: hover comment')
+
+  -- Visual-mode mapping for range comments.
+  vim.keymap.set('x', p .. 'c', ':UllrComment<cr>', { silent = true, desc = 'Ullr: comment selection' })
+end
+
+local function setup_autocmds()
+  local group = vim.api.nvim_create_augroup('Ullr', { clear = true })
+
+  vim.api.nvim_create_autocmd({ 'BufEnter', 'BufReadPost' }, {
+    group = group,
+    callback = function(ev)
+      vim.schedule(function()
+        pcall(require('ullr.comment').render_buffer, ev.buf)
+      end)
+    end,
+  })
+
+  if M.config.hover_on_cursorhold then
+    vim.api.nvim_create_autocmd('CursorHold', {
+      group = group,
+      callback = function()
+        -- Guard: don't fire the hover inside floating windows themselves.
+        if vim.api.nvim_win_get_config(0).relative ~= '' then return end
+        pcall(require('ullr.comment').hover)
+      end,
+    })
+  end
+
+  vim.api.nvim_create_autocmd('VimLeavePre', {
+    group = group,
+    callback = function() require('ullr.state').reset() end,
+  })
+end
+
+function M.setup(user)
+  M.config = vim.tbl_deep_extend('force', defaults, user or {})
+  setup_commands()
+  setup_keymaps()
+  setup_autocmds()
+end
+
+return M
