@@ -13,16 +13,14 @@ and export the survivors as a machine-parseable file you can feed back to
 - The `ullr` skill installed at `~/.claude/skills/ullr/` with its agents at
   `~/.claude/ullr/agents/{bugs,perf,tests,compliance}.md`
 - Runtime dependencies:
-  - [`nvim-mini/mini.diff`](https://github.com/nvim-mini/mini.diff)
   - [`MunifTanjim/nui.nvim`](https://github.com/MunifTanjim/nui.nvim) (optional
     — falls back to `vim.ui.input` if missing)
   - [`gh`](https://cli.github.com) CLI, authenticated (`gh auth login`) —
-    required only for `:UllrExportGH`.
+    used to resolve the PR's true base ref; also required for `:UllrExportGH`.
 
 ## Install (vim-plug)
 
 ```vim
-Plug 'nvim-mini/mini.diff'
 Plug 'MunifTanjim/nui.nvim'
 Plug '~/Development/ullr.nvim'    " or 'hamersaw/ullr.nvim' once published
 ```
@@ -32,23 +30,28 @@ on load. Override like this:
 
 ```lua
 require('ullr').setup({
-  base_ref = 'origin/main',
-  overlay  = false,               -- turn on MiniDiff.toggle_overlay when UllrOpen fires
+  base_ref = 'origin/main',       -- fallback only; see note below
   keymaps  = { enable = true, prefix = '<leader>r' },
 })
 ```
 
-Note: `:UllrOpen` calls `MiniDiff.setup({ source = … })` with a source pointed
-at your branch's merge-base. That **replaces** mini.diff's existing source
-(normally git-index) for the rest of the session. Re-invoke your own
-`MiniDiff.setup(...)` to revert.
+**Base ref resolution.** ullr asks `gh pr view` what the current branch's PR
+actually targets and uses that as the base — either the exact base commit
+(`baseRefOid`) if it's present locally, or `<remote>/<baseRefName>` (trying
+`upstream` before `origin`). This matters for fork workflows: a stale
+`origin/main` on a fork can drift behind `upstream/main`, and if you've pulled
+upstream into your branch the merge-base against `origin/main` will wrongly
+include those upstream commits as "your changes." Configured `base_ref` is the
+fallback when `gh` is missing, no PR exists, or the base can't be resolved.
 
 ## Workflow
 
-1. **Start the review.** `<leader>ro` points mini.diff at `merge-base(HEAD,
-   origin/main)` and opens a quickfix list of changed files. Diff signs appear
-   in every file's gutter; if `overlay = true` was configured, inline
-   highlights show added/changed/removed regions directly in the buffer.
+1. **Start the review.** `<leader>ro` opens a quickfix list of files changed
+   vs the PR base. Navigate with `:cn` / `:cp`. On any changed file, `<leader>rt`
+   toggles a side-by-side diff split (base on the right) against the file's
+   contents at the PR base — native Neovim diff mode, so `]c` / `[c` navigate
+   hunks and `do` / `dp` pull changes across. `<leader>rt` again tears the
+   split down.
 2. **Comment a line or range.** `<leader>rc` in normal or visual mode. A nui
    popup prompts for the text. The line gets a sign (`■`) and an end-of-line
    label.
@@ -74,12 +77,14 @@ at your branch's merge-base. That **replaces** mini.diff's existing source
 
 | Command                      | Description                                          |
 |------------------------------|------------------------------------------------------|
-| `:UllrOpen`                  | Start review: configure mini.diff + list changed files |
+| `:UllrOpen`                  | Start review: quickfix of files changed vs the PR base |
+| `:UllrDiffToggle`            | Toggle a side-by-side diff split of the current file vs the PR base |
 | `:UllrComment`               | Add a comment on the current line or selection      |
 | `:UllrAccept`                | Accept the comment under the cursor                 |
 | `:UllrDecline`               | Decline the comment under the cursor                |
 | `:UllrDelete`                | Delete the comment under the cursor                 |
 | `:UllrAgents [action]`       | Run `/ullr` skill. Action defaults to `review`.     |
+| `:UllrAgentsFixture <path>`  | Inject findings from a pre-baked markdown file (dev) |
 | `:UllrExportClip`            | Copy comments to clipboard, formatted for an agent to apply |
 | `:UllrExportGH`              | Post comments as a PR review on the current branch via `gh` |
 | `:UllrList`                  | Open all comments in the quickfix window            |
@@ -92,6 +97,7 @@ All under `<leader>r` by default:
 | Keys          | Command              |
 |---------------|----------------------|
 | `<leader>ro`  | `:UllrOpen`          |
+| `<leader>rt`  | `:UllrDiffToggle`    |
 | `<leader>rc`  | `:UllrComment`       |
 | `<leader>ra`  | `:UllrAccept`        |
 | `<leader>rd`  | `:UllrDecline`       |
@@ -140,8 +146,6 @@ longer list.
   session as ephemeral: review, export, move on.
 - **No persistence.** Comments live in memory only. They're cleared on
   `VimLeavePre`, so quit = reset.
-- **`:UllrOpen` replaces mini.diff's global source** with one pointed at the
-  merge-base. Revert by re-invoking your own `MiniDiff.setup(...)`.
 - **`:UllrExportGH` fails if any comment is on an unchanged line.** GitHub's
   review API only accepts inline comments on lines present in the PR diff.
   If the POST is rejected with a 422, decline or re-anchor the offending

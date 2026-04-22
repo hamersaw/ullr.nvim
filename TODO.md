@@ -45,28 +45,26 @@ known compromise, gap, or future enhancement — not a bug.
   half-wired — `agents.lua` checks declined fingerprints before inserting
   new findings. Just needs stronger dedup logic for near-matches.)
 
-### Diff viewer integration (mini.diff)
+### Diff viewer integration
 - **We don't actually restrict commenting to changed files.** You can
   `:UllrComment` on any buffer in the repo. That's by design (you might want
   to annotate a non-changed file the diff references), but it's easy to
   accidentally comment on a file that isn't part of the branch.
 - Fix path: warn (don't block) if the file isn't in `diff.changed_files()`.
-- **`:UllrOpen` replaces mini.diff's global source** via `MiniDiff.setup()`.
-  Users who had their own mini.diff source configured (e.g. git-index) lose
-  it for the rest of the session.
-- Fix path: capture the previous source before replacing, restore it in a new
-  `:UllrClose` command. ~30 lines in `diff.lua`.
-- **Ref-text lookup blocks on every buffer attach.** The custom source shells
-  out to `git show <merge-base>:<path>` synchronously inside the scheduled
-  callback, which is fine for small files but adds latency when opening many
-  buffers.
-- Fix path: cache ref text per `(path, merge-base-sha)`. Invalidate on
+- **No cross-file diff signs.** `:UllrDiffToggle` is per-file and on-demand,
+  so you don't get gutter marks across every buffer the way a persistent
+  diff-source integration would.
+- Fix path: either accept the tradeoff, or add an autocmd-driven sign-only
+  mode that runs `git diff` once and places signs via extmarks.
+- **Ref-text lookup blocks the UI.** `diff_toggle` shells out to
+  `git show <merge-base>:<path>` synchronously. Fine for small files, laggy
+  for large ones.
+- Fix path: cache ref text per `(path, merge-base-sha)`; invalidate on
   `:UllrReset` or when `merge_base()` changes.
-- **Non-text files get garbled ref content.** `git show` returns raw bytes;
-  binary files emit noise. mini.diff's behavior on binary content is
-  undefined.
-- Fix path: skip ref attachment when the file doesn't match a text mimetype,
-  or when `git show` output contains NULs.
+- **Non-text files get garbled content.** `git show` returns raw bytes;
+  binary files emit noise into the scratch buffer.
+- Fix path: skip toggle when the file doesn't match a text mimetype, or when
+  `git show` output contains NULs.
 
 ### Base ref
 - **Single global `base_ref`.** Can't review against multiple bases in one

@@ -1,47 +1,31 @@
-local state = require('ullr.state')
-local diff = require('ullr.diff')
-local comment = require('ullr.comment')
+local state    = require('ullr.state')
+local diff     = require('ullr.diff')
+local comment  = require('ullr.comment')
+local registry = require('ullr.agents.registry')
+local runner   = require('ullr.agents.runner')
+local monitor  = require('ullr.agents.monitor')
 
 local M = {}
 
-local VALID_AGENTS = { bugs = true, perf = true, tests = true, compliance = true }
+-- Severities we recognize. Anything else from an agent is normalized to 'low'.
+local VALID_SEVERITY = { critical = true, high = true, medium = true, low = true }
 
-local function build_prompt(action, declined)
-  local parts = { '/ullr ' .. action }
-  if declined and #declined > 0 then
-    parts[#parts + 1] = ''
-    parts[#parts + 1] = 'The following findings were previously declined by the reviewer.'
-    parts[#parts + 1] = 'Do NOT re-suggest them:'
-    for _, d in ipairs(declined) do parts[#parts + 1] = '- ' .. d end
-  end
-  return table.concat(parts, '\n')
-end
+-- ---------------------------------------------------------------------------
+-- Legacy markdown-output parser (kept for fixtures + the old /ullr skill path)
+-- ---------------------------------------------------------------------------
 
--- Parse the /ullr skill's markdown output into structured findings.
--- Expected format:
---   ## Critical
---   - [bugs] **Title** — file.lua:42
---     Description line(s).
---     **Fix:** optional fix.
-local function parse_findings(output)
+local function parse_findings_md(output)
   local findings = {}
   local severity = nil
   local lines = vim.split(output, '\n', { plain = true })
   local i = 1
   while i <= #lines do
-    -- Lua patterns are byte-oriented; em-dash (—) and en-dash (–) are 3-byte
-    -- UTF-8 sequences that can't live inside a character class. Normalize
-    -- them to ASCII hyphen before matching.
     local line = lines[i]:gsub('—', '-'):gsub('–', '-')
     local sev = line:match('^##%s+(%w+)%s*$')
     if sev and (sev == 'Critical' or sev == 'High' or sev == 'Medium' or sev == 'Low') then
       severity = sev:lower()
       i = i + 1
     else
-      -- Line anchor may be a single line (`file:42`) or a range (`file:42-50`).
-      -- The range form is ullr-specific — the upstream skill only emits single
-      -- lines today, but we accept the extension so fixtures and future skill
-      -- tweaks can flow through without a parser change.
       local agents, title, file, start_s, end_s = line:match(
         '^%-%s+%[([^%]]+)%]%s+%*%*(.-)%*%*%s+%-%s+([^:]+):(%d+)%-?(%d*)%s*$'
       )
@@ -64,14 +48,14 @@ local function parse_findings(output)
         local ls = tonumber(start_s)
         local le = end_s ~= '' and tonumber(end_s) or ls
         findings[#findings + 1] = {
-          source = VALID_AGENTS[first] and first or 'bugs',
-          severity = severity,
-          file = file,
-          line_start = ls,
-          line_end = le,
-          title = title,
+          source      = first or 'bugs',
+          severity    = severity,
+          file        = file,
+          line_start  = ls,
+          line_end    = le,
+          title       = title,
           description = table.concat(desc_parts, ' '),
-          fix = fix,
+          fix         = fix,
         }
         i = j
       else
@@ -81,51 +65,67 @@ local function parse_findings(output)
   end
   return findings
 end
-M._parse_findings = parse_findings                         -- exposed for tests
+M._parse_findings = parse_findings_md
 
--- Shared tail: parse an ullr skill markdown output, dedupe against declined
--- fingerprints, push pending comments into state, re-render all buffers.
--- Returns the number of findings added.
-function M.inject_from_text(output)
-  local findings = parse_findings(output or '')
-  if #findings == 0 then
-    vim.notify('[ullr] no findings')
-    return 0
+-- ---------------------------------------------------------------------------
+-- Shared injection path — turns a list of findings into pending comments.
+-- ---------------------------------------------------------------------------
+
+-- Normalize a raw finding (from either JSON runner or markdown parser) into
+-- the shape state.add expects. Source is required — the caller supplies it
+-- since the finding itself doesn't know which agent emitted it.
+local function to_comment(f, source)
+  local sev = (f.severity or 'low'):lower()
+  if not VALID_SEVERITY[sev] then sev = 'low' end
+
+  local text = f.title or ''
+  if f.description and f.description ~= '' then
+    text = text ~= '' and (text .. ': ' .. f.description) or f.description
   end
 
+  return {
+    file       = f.file,
+    line_start = f.line_start,
+    line_end   = f.line_end or f.line_start,
+    title      = f.title,
+    text       = text,
+    source     = source,
+    severity   = sev,
+    fix        = f.fix,
+    status     = 'pending',
+  }
+end
+
+-- Inject a batch of findings into state, deduping against declined items.
+-- Returns the count actually added. Renders buffers once at the end.
+local function inject(findings, source_for_finding)
   local decl_set = {}
   for _, fp in ipairs(state.declined_fingerprints()) do decl_set[fp] = true end
 
   local added = 0
   for _, f in ipairs(findings) do
-    local text = f.title
-    if f.description and f.description ~= '' then
-      text = text .. ': ' .. f.description
-    end
-    local c = {
-      file = f.file,
-      line_start = f.line_start,
-      line_end = f.line_end,
-      title = f.title,
-      text = text,
-      source = f.source,
-      severity = f.severity,
-      fix = f.fix,
-      status = 'pending',
-    }
-    if not decl_set[state.fingerprint(c)] then
+    local c = to_comment(f, source_for_finding(f))
+    if c.file and c.line_start and not decl_set[state.fingerprint(c)] then
       state.add(c)
       added = added + 1
     end
   end
-  comment.render_all()
+  if added > 0 then comment.render_all() end
+  return added
+end
+
+-- Back-compat: parse skill markdown and inject.
+function M.inject_from_text(output)
+  local findings = parse_findings_md(output or '')
+  if #findings == 0 then
+    vim.notify('[ullr] no findings')
+    return 0
+  end
+  local added = inject(findings, function(f) return f.source or 'bugs' end)
   vim.notify(string.format('[ullr] %d findings added', added))
   return added
 end
 
--- Dev helper: read a pre-baked skill-output markdown file and feed it through
--- the same parse/inject path as a real agent run. Lets you iterate on the
--- parser and UI without invoking claude.
 function M.run_from_fixture(path)
   path = vim.fn.expand(path)
   local f, err = io.open(path, 'r')
@@ -137,29 +137,77 @@ function M.run_from_fixture(path)
   M.inject_from_text(output)
 end
 
-function M.run(action)
+-- ---------------------------------------------------------------------------
+-- New decoupled run path — registry + runner + monitor
+-- ---------------------------------------------------------------------------
+
+local function read_optional(path)
+  local f = io.open(path, 'r')
+  if not f then return nil end
+  local content = f:read('*a'); f:close()
+  return content
+end
+
+local function build_context(root, declined)
+  return {
+    cwd            = root,
+    diff           = diff.annotated_full_diff(),
+    changed_files  = diff.changed_files(),
+    claude_md      = read_optional(root .. '/CLAUDE.md'),
+    agents_md      = read_optional(root .. '/AGENTS.md'),
+    declined       = declined,
+  }
+end
+
+function M.run(action, user_cfg)
   action = action or 'review'
+
   local root = diff.repo_root()
   if not root then
     vim.notify('[ullr] not in a git repo', vim.log.levels.ERROR); return
   end
 
-  local prompt = build_prompt(action, state.declined_fingerprints())
-  vim.notify('[ullr] running /ullr ' .. action .. ' …')
+  local cfg = (user_cfg or require('ullr').config.agents) or {}
 
-  vim.system(
-    { 'claude', '-p', prompt },
-    { text = true, cwd = root, timeout = 600000 },
-    function(obj)
-      vim.schedule(function()
-        if obj.code ~= 0 then
-          vim.notify('[ullr] claude failed: ' .. (obj.stderr or ''), vim.log.levels.ERROR)
-          return
-        end
-        M.inject_from_text(obj.stdout or '')
-      end)
-    end
-  )
+  local by_name = registry.load(cfg)
+  if next(by_name) == nil then
+    vim.notify('[ullr] no agents registered — check config.agents', vim.log.levels.ERROR)
+    return
+  end
+
+  local names, err = registry.resolve_action(action, by_name, cfg.actions)
+  if not names then
+    vim.notify('[ullr] ' .. err, vim.log.levels.ERROR); return
+  end
+
+  local selected = {}
+  for _, n in ipairs(names) do selected[#selected + 1] = by_name[n] end
+
+  local ctx = build_context(root, state.declined_fingerprints())
+
+  monitor.open(names)
+  local handlers = monitor.handlers()
+
+  -- Wrap the `done` handler so findings are injected as each agent finishes —
+  -- incremental UX, not all-or-nothing at the end.
+  local orig_done = handlers.done
+  handlers.done = function(name, findings, raw)
+    orig_done(name, findings, raw)
+    vim.schedule(function()
+      local added = inject(findings, function() return name end)
+      if added > 0 then
+        vim.notify(string.format('[ullr] %s: %d findings', name, added))
+      end
+    end)
+  end
+
+  vim.notify(string.format('[ullr] running %d agent%s: %s',
+    #selected, #selected == 1 and '' or 's', table.concat(names, ', ')))
+
+  runner.run_all(selected, ctx, handlers)
 end
+
+-- Status string for statusline users: `require('ullr.agents').status()`
+function M.status() return monitor.status() end
 
 return M

@@ -1,23 +1,50 @@
 local M = {}
 
 local defaults = {
-  base_ref = 'origin/main',
-  overlay = false,                -- turn on MiniDiff overlay inline highlights on UllrOpen
+  base_ref = 'origin/main',       -- fallback when gh can't resolve a PR base
   hover_on_cursorhold = true,     -- auto-open hover after `updatetime` ms on a comment line
   keymaps = {
     enable = true,
     prefix = '<leader>r',
   },
+  -- Agent registry. All keys optional.
+  --   dir      — override the default agents/ directory (defaults to <plugin>/agents)
+  --   disable  — list of agent names to drop (e.g. { 'compliance' })
+  --   override — per-name { path?, model? } — replace a built-in's prompt or model
+  --   extra    — list of { name, path, model? } to add user-defined agents
+  --   actions  — map of action-name → list of agent-names (e.g. quick = { 'bugs' })
+  agents = {
+    disable  = {},
+    override = {},
+    extra    = {},
+    actions  = {},
+  },
 }
 
 M.config = defaults
+
+-- Shared tab-completion for commands that take an action/agent-name arg.
+-- Returns { 'review', <registered agent names>, <user-defined action names> }
+-- filtered by `arglead`.
+local function complete_action(arglead)
+  local cfg = M.config.agents or {}
+  local by_name = require('ullr.agents.registry').load(cfg)
+  local candidates = { 'review' }
+  for name, _ in pairs(by_name) do candidates[#candidates + 1] = name end
+  for name, _ in pairs(cfg.actions or {}) do candidates[#candidates + 1] = name end
+  return vim.tbl_filter(function(c) return c:find(arglead, 1, true) == 1 end, candidates)
+end
 
 local function setup_commands()
   local cmd = vim.api.nvim_create_user_command
 
   cmd('UllrOpen', function()
-    require('ullr.diff').open_review(M.config.base_ref, { overlay = M.config.overlay })
-  end, { desc = 'Ullr: start review — mini.diff vs merge-base + quickfix of changed files' })
+    require('ullr.diff').open_review(M.config.base_ref)
+  end, { desc = 'Ullr: start review — quickfix of files changed vs PR base' })
+
+  cmd('UllrDiffToggle', function()
+    require('ullr.diff').diff_toggle(M.config.base_ref)
+  end, { desc = 'Ullr: toggle side-by-side diff split vs PR base for current file' })
 
   cmd('UllrComment', function(opts)
     -- `range = true` + visual-mode keymap auto-inserts `'<,'>` so opts.range
@@ -38,7 +65,39 @@ local function setup_commands()
   cmd('UllrAgents', function(opts)
     local action = opts.args ~= '' and opts.args or 'review'
     require('ullr.agents').run(action)
-  end, { nargs = '?', desc = 'Ullr: run ullr skill agents (review|bugs|perf|tests|compliance)' })
+  end, {
+    nargs = '?',
+    complete = complete_action,
+    desc = 'Ullr: run ullr agents (review | <agent> | <action>)',
+  })
+
+  cmd('UllrAgentsStatusClose', function()
+    require('ullr.agents.monitor').close()
+  end, { desc = 'Ullr: close the agent status float (if stuck open on an error)' })
+
+  cmd('UllrAgentsLog', function(opts)
+    local arg = opts.args ~= '' and opts.args or nil
+    local names
+    if arg then
+      local cfg = M.config.agents or {}
+      local by_name = require('ullr.agents.registry').load(cfg)
+      local resolved, err = require('ullr.agents.registry').resolve_action(
+        arg, by_name, cfg.actions)
+      if not resolved then
+        vim.notify('[ullr] ' .. err, vim.log.levels.ERROR); return
+      end
+      names = resolved
+    end
+    require('ullr.agents.log').open(names)
+  end, {
+    nargs = '?',
+    complete = complete_action,
+    desc = 'Ullr: open raw stream-json log (optionally filtered by agent/action)',
+  })
+
+  cmd('UllrAgentsLogClear', function()
+    require('ullr.agents.log').clear()
+  end, { desc = 'Ullr: clear the agent stream-json log ring buffer' })
 
   cmd('UllrAgentsFixture', function(opts)
     if opts.args == '' then
@@ -81,7 +140,8 @@ local function setup_keymaps()
   local map = function(lhs, rhs, desc)
     vim.keymap.set('n', p .. lhs, rhs, { silent = true, desc = desc })
   end
-  map('o', '<cmd>UllrOpen<cr>',    'Ullr: open diff view')
+  map('o', '<cmd>UllrOpen<cr>',    'Ullr: open changed-files quickfix')
+  map('t', '<cmd>UllrDiffToggle<cr>', 'Ullr: toggle diff split for current file')
   map('c', '<cmd>UllrComment<cr>', 'Ullr: add comment')
   map('a', '<cmd>UllrAccept<cr>',  'Ullr: accept comment')
   map('d', '<cmd>UllrDecline<cr>', 'Ullr: decline comment')
