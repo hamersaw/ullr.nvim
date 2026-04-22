@@ -127,7 +127,7 @@ function M.add_on_current(text, line1, line2)
 
   local c = state.add({
     file = file, line_start = ls, line_end = le,
-    title = text, text = text,
+    title = text:match('^[^\n]*'), text = text,
     source = 'human', status = 'pending',
   })
   render_one(bufnr, c)
@@ -166,10 +166,6 @@ function M.hover()
   for _, l in ipairs(vim.split(c.text or '', '\n', { plain = true })) do
     lines[#lines + 1] = l
   end
-  if c.fix and c.fix ~= '' then
-    lines[#lines + 1] = ''
-    lines[#lines + 1] = '**Fix:** ' .. c.fix
-  end
 
   vim.lsp.util.open_floating_preview(lines, 'markdown', {
     border = 'rounded',
@@ -177,6 +173,17 @@ function M.hover()
     focus_id = 'ullr_hover',
     close_events = { 'CursorMoved', 'CursorMovedI', 'BufHidden', 'InsertCharPre' },
   })
+end
+
+-- Replace the text of the comment under the cursor. Source is preserved
+-- (an edited agent finding is still the agent's finding, just with your
+-- wording). Status is preserved too — editing isn't a re-review.
+function M.edit_at_cursor(text)
+  local c, bufnr = at_cursor()
+  if not c then return vim.notify('[ullr] no comment on this line') end
+  state.update(c.id, { title = text:match('^[^\n]*'), text = text })
+  M.render_buffer(bufnr)
+  return c
 end
 
 function M.accept_at_cursor()

@@ -21,6 +21,12 @@ local function to_comment(f, source)
   if f.description and f.description ~= '' then
     text = text ~= '' and (text .. ': ' .. f.description) or f.description
   end
+  -- `fix` is folded into `text` with a `**Fix:**` marker. Kept as a literal
+  -- string so it survives edits and exports without special-casing, and so
+  -- future parsers can grep for the marker if structured access is needed.
+  if f.fix and f.fix ~= '' then
+    text = text ~= '' and (text .. '\n\n**Fix:** ' .. f.fix) or ('**Fix:** ' .. f.fix)
+  end
 
   return {
     file       = f.file,
@@ -30,7 +36,6 @@ local function to_comment(f, source)
     text       = text,
     source     = source,
     type       = t,
-    fix        = f.fix,
     status     = 'pending',
   }
 end

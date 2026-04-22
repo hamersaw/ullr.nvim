@@ -44,31 +44,22 @@ local function locator(c)
   return string.format('%s:%d-%d', c.file, c.line_start, c.line_end)
 end
 
--- Build the body string for a single comment: title + optional description +
--- optional fix, collapsed to one line. Avoids duplicating the title when
--- `text` was stored as "<title>: <description>".
+-- Build the body string for a single comment, collapsed to one line.
+-- If `text` starts with "<title>:", render as "title — description" so the
+-- headline stands out; otherwise emit `text` verbatim. A literal `**Fix:**`
+-- marker (from agents or hand-typed) rides along inside `text`.
 local function body(c)
   local title = (c.title or ''):gsub('\n', ' '):gsub('%s+$', '')
-  local text  = (c.text  or ''):gsub('\n', ' '):gsub('%s+$', '')
+  local text  = (c.text  or ''):gsub('%s+', ' '):gsub('%s+$', '')
 
-  local description
-  if text ~= '' and text ~= title then
-    local prefix = title .. ':'
-    if text:sub(1, #prefix) == prefix then
-      description = text:sub(#prefix + 1):gsub('^%s+', '')
-    else
-      description = text
-    end
+  if text == '' or text == title then return title end
+
+  local prefix = title .. ':'
+  if title ~= '' and text:sub(1, #prefix) == prefix then
+    local description = text:sub(#prefix + 1):gsub('^%s+', '')
+    return title .. ' — ' .. description
   end
-
-  local parts = {}
-  if title ~= ''       then parts[#parts + 1] = title end
-  if description and description ~= '' then parts[#parts + 1] = description end
-  if c.fix and c.fix ~= '' then
-    parts[#parts + 1] = '**Fix:** ' .. c.fix:gsub('\n', ' ')
-  end
-
-  return table.concat(parts, ' — ')
+  return text
 end
 
 local function used_types(comments)

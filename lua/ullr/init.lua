@@ -49,14 +49,27 @@ local function setup_commands()
   cmd('UllrComment', function(opts)
     -- `range = true` + visual-mode keymap auto-inserts `'<,'>` so opts.range
     -- is 2 when called from visual. Normal-mode invocations report 0.
-    local l1, l2
-    if opts.range and opts.range > 0 then
-      l1, l2 = opts.line1, opts.line2
+    local has_range = opts.range and opts.range > 0
+    local comment = require('ullr.comment')
+    local ui = require('ullr.ui')
+
+    -- A visual range expresses "pin to this span" — always add new.
+    -- Without a range, edit an existing comment under the cursor if present.
+    if not has_range then
+      local existing = comment.at_cursor()
+      if existing then
+        ui.prompt('Edit comment', function(text)
+          comment.edit_at_cursor(text)
+        end, { initial = existing.text })
+        return
+      end
     end
-    require('ullr.ui').prompt('Comment', function(text)
-      require('ullr.comment').add_on_current(text, l1, l2)
+
+    local l1, l2 = has_range and opts.line1 or nil, has_range and opts.line2 or nil
+    ui.prompt('Comment', function(text)
+      comment.add_on_current(text, l1, l2)
     end)
-  end, { desc = 'Ullr: add comment on current line or selection', range = true })
+  end, { desc = 'Ullr: add comment, or edit existing comment on cursor line', range = true })
 
   cmd('UllrAccept',  function() require('ullr.comment').accept_at_cursor()  end, { desc = 'Ullr: accept comment under cursor' })
   cmd('UllrDecline', function() require('ullr.comment').decline_at_cursor() end, { desc = 'Ullr: decline comment under cursor' })
@@ -103,9 +116,12 @@ local function setup_commands()
     require('ullr.export').to_clipboard()
   end, { desc = 'Ullr: copy comments to clipboard, formatted for an agent to apply' })
 
-  cmd('UllrExportGH', function()
-    require('ullr.gh').export()
-  end, { desc = 'Ullr: post comments as a PR review on the current branch via gh' })
+  cmd('UllrExportGH', function(opts)
+    require('ullr.gh').export(opts.args ~= '' and opts.args or nil)
+  end, {
+    nargs = '?',
+    desc  = 'Ullr: post comments as a PR review (auto-detect or <owner>/<repo>#<number>)',
+  })
 
   cmd('UllrHover', function() require('ullr.comment').hover() end, { desc = 'Ullr: show full comment in a float' })
   cmd('UllrList',  function() require('ullr.ui').quickfix_all() end, { desc = 'Ullr: list all comments in quickfix' })

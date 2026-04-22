@@ -20,46 +20,68 @@ local function is_pending_agent(c)
   return c.source ~= 'human' and c.status == 'pending'
 end
 
--- Returns { number, head_sha, nwo, url } for the PR associated with the
--- current branch, or (nil, err) if gh can't resolve one.
-local function detect_pr(cwd)
-  local pr = vim.system(
-    { 'gh', 'pr', 'view', '--json', 'number,headRefOid,url' },
-    { text = true, cwd = cwd }
-  ):wait()
-  if pr.code ~= 0 then
-    return nil, 'no PR found for this branch (gh pr view: ' .. (pr.stderr or ''):gsub('\n', ' ') .. ')'
+-- Derive the base-repo `owner/name` from a PR url. The base is wherever the
+-- PR lives (`github.com/<base-nwo>/pull/<n>`), not the local `origin`, which
+-- for fork PRs is the fork — posting reviews there 404s.
+local function nwo_from_url(url)
+  return url and url:match('https?://[^/]+/([^/]+/[^/]+)/pull/%d+')
+end
+
+-- Parse an explicit PR reference: `<owner>/<repo>#<number>`.
+local function parse_ref(ref)
+  local owner, repo, num = ref:match('^([%w%-_%.]+)/([%w%-_%.]+)#(%d+)$')
+  if not owner then
+    return nil, string.format("expected '<owner>/<repo>#<number>', got '%s'", ref)
   end
-  local ok, pr_data = pcall(vim.json.decode, pr.stdout or '')
-  if not ok or not pr_data.number then
+  return { nwo = owner .. '/' .. repo, number = tonumber(num) }
+end
+
+-- Shell out to `gh pr view` (optionally targeting a specific PR) and return
+-- the decoded JSON, or (nil, err).
+local function pr_view(args, cwd)
+  local obj = vim.system(args, { text = true, cwd = cwd }):wait()
+  if obj.code ~= 0 then
+    return nil, (obj.stderr or ''):gsub('\n', ' ')
+  end
+  local ok, data = pcall(vim.json.decode, obj.stdout or '')
+  if not ok or not data.number then
     return nil, 'could not parse gh pr view output'
   end
+  return data
+end
 
-  local repo = vim.system(
-    { 'gh', 'repo', 'view', '--json', 'nameWithOwner' },
-    { text = true, cwd = cwd }
-  ):wait()
-  if repo.code ~= 0 then
-    return nil, 'gh repo view failed: ' .. (repo.stderr or ''):gsub('\n', ' ')
+-- Returns { number, head_sha, nwo, url } for the PR associated with the
+-- current branch, or (nil, err).
+local function detect_pr(cwd)
+  local data, err = pr_view(
+    { 'gh', 'pr', 'view', '--json', 'number,headRefOid,url' }, cwd)
+  if not data then
+    return nil, 'no PR found for this branch (gh pr view: ' .. err ..
+      ") — retry with ':UllrExportGH <owner>/<repo>#<number>'"
   end
-  local ok2, repo_data = pcall(vim.json.decode, repo.stdout or '')
-  if not ok2 or not repo_data.nameWithOwner then
-    return nil, 'could not parse gh repo view output'
+  local nwo = nwo_from_url(data.url)
+  if not nwo then
+    return nil, 'could not parse base repo from PR url: ' .. tostring(data.url)
   end
+  return { number = data.number, head_sha = data.headRefOid, url = data.url, nwo = nwo }
+end
 
-  return {
-    number   = pr_data.number,
-    head_sha = pr_data.headRefOid,
-    url      = pr_data.url,
-    nwo      = repo_data.nameWithOwner,
-  }
+-- Resolve an explicit `<owner>/<repo>#<number>` reference to the same shape.
+local function resolve_ref(ref, cwd)
+  local parsed, perr = parse_ref(ref)
+  if not parsed then return nil, perr end
+  local data, err = pr_view(
+    { 'gh', 'pr', 'view', tostring(parsed.number), '-R', parsed.nwo,
+      '--json', 'number,headRefOid,url' }, cwd)
+  if not data then
+    return nil, string.format('gh pr view %s#%d failed: %s',
+      parsed.nwo, parsed.number, err)
+  end
+  return { number = data.number, head_sha = data.headRefOid, url = data.url, nwo = parsed.nwo }
 end
 
 local function build_inline(c)
   local body = (c.text or c.title or ''):gsub('\r\n', '\n')
-  if c.fix and c.fix ~= '' then
-    body = body .. '\n\n**Fix:** ' .. c.fix
-  end
 
   local comment = { path = c.file, body = body, side = 'RIGHT' }
   if c.line_start == c.line_end then
@@ -72,7 +94,9 @@ local function build_inline(c)
   return comment
 end
 
-function M.export()
+-- ref: optional '<owner>/<repo>#<number>' override when gh pr view can't
+-- auto-resolve (fork PRs without gh-resolved set, wrong worktree, etc.).
+function M.export(ref)
   if vim.fn.executable('gh') == 0 then
     vim.notify('[ullr] gh CLI not found on PATH', vim.log.levels.ERROR)
     return false
@@ -100,7 +124,12 @@ function M.export()
     return false
   end
 
-  local pr, err = detect_pr(root)
+  local pr, err
+  if ref and ref ~= '' then
+    pr, err = resolve_ref(ref, root)
+  else
+    pr, err = detect_pr(root)
+  end
   if not pr then
     vim.notify('[ullr] ' .. err, vim.log.levels.ERROR)
     return false
@@ -111,33 +140,43 @@ function M.export()
     comments[#comments + 1] = build_inline(c)
   end
 
-  local payload = {
-    commit_id = pr.head_sha,
-    event     = 'COMMENT',
-    body      = string.format('Review posted by ullr.nvim (%d comments).', #comments),
-    comments  = comments,
-  }
-  local json = vim.json.encode(payload)
-  local endpoint = string.format('repos/%s/pulls/%d/reviews', pr.nwo, pr.number)
+  -- Prompt for the review body. Cancel (Esc/q) aborts the whole export;
+  -- empty submit does the same — ui.prompt treats '' as cancel. The default
+  -- mirrors the old hardcoded body so a bare <CR> preserves prior behavior.
+  local default = string.format('Review posted by ullr.nvim (%d comment%s).',
+    #comments, #comments == 1 and '' or 's')
+  local title = string.format('Review body · %s#%d · %d comment%s',
+    pr.nwo, pr.number, #comments, #comments == 1 and '' or 's')
 
-  vim.notify(string.format('[ullr] posting %d comments to %s#%d …',
-                           #comments, pr.nwo, pr.number))
+  require('ullr.ui').prompt(title, function(body)
+    local payload = {
+      commit_id = pr.head_sha,
+      event     = 'COMMENT',
+      body      = body,
+      comments  = comments,
+    }
+    local json = vim.json.encode(payload)
+    local endpoint = string.format('repos/%s/pulls/%d/reviews', pr.nwo, pr.number)
 
-  vim.system(
-    { 'gh', 'api', '--method', 'POST', endpoint, '--input', '-' },
-    { text = true, cwd = root, stdin = json },
-    function(obj)
-      vim.schedule(function()
-        if obj.code ~= 0 then
-          vim.notify('[ullr] gh api failed: ' ..
-                       ((obj.stderr or obj.stdout or ''):gsub('\n', ' ')),
-                     vim.log.levels.ERROR)
-          return
-        end
-        vim.notify('[ullr] review posted → ' .. (pr.url or (pr.nwo .. '#' .. pr.number)))
-      end)
-    end
-  )
+    vim.notify(string.format('[ullr] posting %d comment%s to %s#%d …',
+      #comments, #comments == 1 and '' or 's', pr.nwo, pr.number))
+
+    vim.system(
+      { 'gh', 'api', '--method', 'POST', endpoint, '--input', '-' },
+      { text = true, cwd = root, stdin = json },
+      function(obj)
+        vim.schedule(function()
+          if obj.code ~= 0 then
+            vim.notify('[ullr] gh api failed: ' ..
+                         ((obj.stderr or obj.stdout or ''):gsub('\n', ' ')),
+                       vim.log.levels.ERROR)
+            return
+          end
+          vim.notify('[ullr] review posted → ' .. (pr.url or (pr.nwo .. '#' .. pr.number)))
+        end)
+      end
+    )
+  end, { initial = default })
 
   return true
 end

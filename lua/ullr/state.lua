@@ -11,7 +11,6 @@
 --     source      = 'human' | 'bugs' | 'perf' | 'tests' | 'compliance',
 --     type        = 'ISSUE' | 'SUGGESTION' | 'NOTE' | nil,
 --     status      = 'pending' | 'accepted' | 'declined',
---     fix         = <string> | nil,
 --     extmark     = { buf = <number>, ns = <number>, id = <number> } | nil,
 --   }
 
