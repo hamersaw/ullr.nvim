@@ -48,7 +48,7 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 {
   "findings": [
     {
-      "severity": "high",
+      "type": "ISSUE",
       "file": "src/indexer.rs",
       "line_start": 120,
       "line_end": 135,
@@ -60,4 +60,9 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 }
 ```
 
-`severity` is one of: `critical`, `high`, `medium`, `low`. `fix` may be `null`. Empty findings array if nothing to report.
+`type` is one of:
+- `ISSUE` — a performance regression that will measurably hurt at realistic scale (OOM, timeout, major I/O amplification).
+- `SUGGESTION` — an inefficiency worth fixing but with tolerable impact.
+- `NOTE` — observation about a suboptimal pattern, negligible real-world cost.
+
+`fix` may be `null`. Empty findings array if nothing to report.

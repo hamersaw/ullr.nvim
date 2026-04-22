@@ -19,23 +19,10 @@ known compromise, gap, or future enhancement — not a bug.
 - Not doing this in v1 for the same reason as above.
 
 ### Agent orchestration
-- **`claude -p "/ullr review"` assumes slash commands fire in `-p` mode.** If
-  that breaks, fallback is `claude -p "Run the ullr skill: review"` or invoke
-  the agents directly by reading `~/.claude/ullr/agents/*.md` and spawning
-  four parallel `claude -p` calls with each prompt.
-- **No progress feedback.** You get one `[ullr] running /ullr review …` toast,
-  then wait. A long review feels dead.
-- Fix path: `claude -p --output-format stream-json` + incremental injection as
-  findings come in. Requires a JSON line parser and a different state-machine
-  in `agents.lua`.
-
-### Output parser
-- **Format-coupled to `~/.claude/skills/ullr/SKILL.md`.** Any tweak to the
-  skill's markdown format (section headers, finding shape, dash character)
-  silently drops findings.
-- Fix path: ask the skill to emit JSON as its final block (e.g. a fenced
-  ```` ```json ```` block) and parse that instead of the pretty markdown.
-  Would make the parser trivially robust.
+- **No way to cancel a running review.** `runner.run_all` returns handles but
+  nothing surfaces them — once agents are firing, they run to completion.
+- Fix path: stash handles on a module-level table, add `:UllrAgentsCancel`
+  that iterates and calls `:kill()`.
 
 ### Declined-items exclusion
 - **Best-effort only.** We append a "do not re-suggest" list to the prompt.

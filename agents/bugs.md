@@ -40,7 +40,7 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 {
   "findings": [
     {
-      "severity": "critical",
+      "type": "ISSUE",
       "file": "path/relative/to/repo.rs",
       "line_start": 42,
       "line_end": 42,
@@ -52,7 +52,9 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 }
 ```
 
-`severity` is one of: `critical`, `high`, `medium`, `low`.
-`line_end` may equal `line_start` for single-line findings.
-`fix` may be `null` when no clear recommendation exists.
-Empty findings array (`"findings": []`) if nothing warrants reporting.
+`type` is one of:
+- `ISSUE` — a real bug that must be fixed (will cause crashes, wrong results, or data corruption).
+- `SUGGESTION` — a likely bug or a robustness improvement worth making.
+- `NOTE` — observation about code quality that's worth flagging but not strictly a bug.
+
+Prefer `ISSUE` only when you are confident the code is broken. `line_end` may equal `line_start` for single-line findings. `fix` may be `null` when no clear recommendation exists. Empty findings array (`"findings": []`) if nothing warrants reporting.

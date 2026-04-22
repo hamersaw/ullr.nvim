@@ -155,7 +155,7 @@ function M.hover()
   if not c then return end
 
   local header = c.source == 'human' and '[you]' or ('[' .. c.source .. ']')
-  if c.severity then header = header .. '  _' .. c.severity .. '_' end
+  if c.type then header = header .. '  _' .. c.type .. '_' end
   header = header .. '  `' .. c.status .. '`'
 
   local range = c.line_start == c.line_end

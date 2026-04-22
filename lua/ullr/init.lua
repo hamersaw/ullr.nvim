@@ -99,14 +99,6 @@ local function setup_commands()
     require('ullr.agents.log').clear()
   end, { desc = 'Ullr: clear the agent stream-json log ring buffer' })
 
-  cmd('UllrAgentsFixture', function(opts)
-    if opts.args == '' then
-      vim.notify('[ullr] usage: :UllrAgentsFixture <path-to-markdown>', vim.log.levels.WARN)
-      return
-    end
-    require('ullr.agents').run_from_fixture(opts.args)
-  end, { nargs = 1, complete = 'file', desc = 'Ullr: inject findings from a fixture file (dev)' })
-
   cmd('UllrExportClip', function()
     require('ullr.export').to_clipboard()
   end, { desc = 'Ullr: copy comments to clipboard, formatted for an agent to apply' })

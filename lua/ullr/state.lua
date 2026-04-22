@@ -9,7 +9,7 @@
 --     title       = <string>,              -- short headline, used in lists
 --     text        = <string>,              -- full content (may include the title)
 --     source      = 'human' | 'bugs' | 'perf' | 'tests' | 'compliance',
---     severity    = 'critical' | 'high' | 'medium' | 'low' | nil,
+--     type        = 'ISSUE' | 'SUGGESTION' | 'NOTE' | nil,
 --     status      = 'pending' | 'accepted' | 'declined',
 --     fix         = <string> | nil,
 --     extmark     = { buf = <number>, ns = <number>, id = <number> } | nil,

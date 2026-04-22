@@ -44,7 +44,7 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 {
   "findings": [
     {
-      "severity": "high",
+      "type": "ISSUE",
       "file": "lua/ullr/foo.lua",
       "line_start": 12,
       "line_end": 12,
@@ -56,4 +56,9 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 }
 ```
 
-`severity` is one of: `high`, `medium`, `low`. `fix` may be `null`. Empty findings array if nothing to report.
+`type` is one of:
+- `ISSUE` — the change breaks a contract callers depend on, or violates a clearly stated convention (CLAUDE.md/AGENTS.md).
+- `SUGGESTION` — inconsistent with implicit repo patterns; worth aligning.
+- `NOTE` — minor stylistic deviation, low importance.
+
+`fix` may be `null`. Empty findings array if nothing to report.

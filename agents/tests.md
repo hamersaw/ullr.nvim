@@ -35,7 +35,7 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 {
   "findings": [
     {
-      "severity": "high",
+      "type": "ISSUE",
       "file": "src/auth.rs",
       "line_start": 42,
       "line_end": 60,
@@ -47,4 +47,9 @@ Emit exactly one fenced JSON block as the LAST content in your response. Nothing
 }
 ```
 
-`severity` is one of: `high`, `medium`, `low` (tests rarely warrant `critical`). `fix` may be `null`. Empty findings array if nothing to report.
+`type` is one of:
+- `ISSUE` — a core code path has no regression guard; a future change could break it undetected.
+- `SUGGESTION` — an edge case worth a test, modest risk if missing.
+- `NOTE` — nice-to-have test coverage, low priority.
+
+`fix` may be `null`. Empty findings array if nothing to report.
