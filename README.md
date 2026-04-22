@@ -52,9 +52,13 @@ fallback when `gh` is missing, no PR exists, or the base can't be resolved.
    contents at the PR base — native Neovim diff mode, so `]c` / `[c` navigate
    hunks and `do` / `dp` pull changes across. `<leader>rt` again tears the
    split down.
-2. **Comment a line or range.** `<leader>rc` in normal or visual mode. A nui
-   popup prompts for the text. The line gets a sign (`■`) and an end-of-line
-   label.
+2. **Comment a line or range.** `<leader>rc` in normal or visual mode opens a
+   multi-line popup (`<CR>`/`<C-s>` submits, `<Esc>`/`q` cancels). The line
+   gets a sign (`■`) and an end-of-line label. Run `<leader>rc` again on a
+   line with an existing comment — no visual range — and the same popup
+   re-opens pre-filled with the current text so you can edit it in place;
+   agent findings edit the same way (the `source` stays as the agent, so the
+   sign/label don't change).
 3. **Run the agents.** `<leader>rg` fans out all four agents (`bugs`, `perf`,
    `tests`, `compliance`) as parallel `claude -p` processes, streaming
    progress into a floating status window. Each agent's JSON findings are
@@ -66,9 +70,14 @@ fallback when `gh` is missing, no PR exists, or the base can't be resolved.
 5. **Export.** Two paths:
    - `<leader>ry` (or `:UllrExportClip`) copies the grouped markdown to the
      system clipboard — paste into `claude` to apply.
-   - `<leader>rG` (or `:UllrExportGH`) posts the comments as a GitHub PR
-     review on the current branch (via `gh`). Each comment becomes an inline
-     review comment on the referenced line(s).
+   - `<leader>rG` (or `:UllrExportGH [<owner>/<repo>#<number>]`) posts the
+     comments as a GitHub PR review (via `gh`). Auto-detects the PR via
+     `gh pr view`; pass an explicit ref when gh can't resolve one — e.g.
+     fork PRs without `gh pr checkout` set up, or worktrees where
+     `gh pr view` picks the wrong PR. Before posting, a popup prompts for
+     the top-level review body (pre-filled with a short default; submit as-is
+     or edit). Each comment becomes an inline review comment on the
+     referenced line(s).
 6. **Apply.** Hand the export to `claude`:
    ```
    claude "apply the review comments in /tmp/review.md"
@@ -80,7 +89,7 @@ fallback when `gh` is missing, no PR exists, or the base can't be resolved.
 |------------------------------|------------------------------------------------------|
 | `:UllrOpen`                  | Start review: quickfix of files changed vs the PR base |
 | `:UllrDiffToggle`            | Toggle a side-by-side diff split of the current file vs the PR base |
-| `:UllrComment`               | Add a comment on the current line or selection      |
+| `:UllrComment`               | Add a comment on the current line or selection; on a line with an existing comment (no visual range), edits it in place |
 | `:UllrAccept`                | Accept the comment under the cursor                 |
 | `:UllrDecline`               | Decline the comment under the cursor                |
 | `:UllrDelete`                | Delete the comment under the cursor                 |
@@ -89,7 +98,7 @@ fallback when `gh` is missing, no PR exists, or the base can't be resolved.
 | `:UllrAgentsLogClear`        | Wipe the stream-json log ring buffer                |
 | `:UllrAgentsStatusClose`     | Dismiss the agent status float (if stuck on an error) |
 | `:UllrExportClip`            | Copy comments to clipboard as markdown               |
-| `:UllrExportGH`              | Post comments as a PR review on the current branch via `gh` |
+| `:UllrExportGH [<owner>/<repo>#<number>]` | Post comments as a PR review via `gh`; auto-detects the PR, or uses the explicit ref when supplied (fork PRs, ambiguous worktrees). Prompts for the top-level review body |
 | `:UllrList`                  | Open all comments in the quickfix window            |
 | `:UllrReset`                 | Clear all comments                                   |
 
